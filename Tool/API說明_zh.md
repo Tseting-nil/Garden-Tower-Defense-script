@@ -50,6 +50,7 @@
 | `GTD.AddSellTower(order, gate)` | 加入賣出操作 |
 | `GTD.AddTowerAbility(order, gate)` | 加入觸發塔能力操作（依 `order` 指定塔） |
 | `GTD.AddSellAll(gate)` | 加入一鍵清場（清空場上所有塔與當輪 `order` 綁定） |
+| `GTD.AddPullLever(gate)` | 加入拉下輸送帶拉桿（聖誕地圖，每場一次；到點後等場上有敵人才拉，最多等 60 秒） |
 | `GTD.AddSetTargeting(order, mode, gate)` | 加入調整塔攻擊目標策略 |
 | `GTD.AddToggleAutoUpgrade(order, gate)` | 加入切換自動升級操作 |
 | `GTD.AddSkipWave(gate)` | 加入跳波操作 |
@@ -70,6 +71,7 @@
 | `GTD.ActivateAbility(...)` | 立即觸發塔能力 |
 | `GTD.SetTargeting(...)` | 立即設定塔攻擊目標策略 |
 | `GTD.SellAll()` | 立即賣出所有塔 |
+| `GTD.PullLever()` | 立即拉下輸送帶拉桿 |
 | `GTD.AutoReplay(value)` | 設定遊戲結束後是否自動重開 |
 | `GTD.ResumeAutoReplay()` | 恢復自動重開監控 |
 | `GTD.SetRetryOptions(...)` | 設定重試選項 |
@@ -118,7 +120,7 @@ GTD.SetJitter({
 
 | API | 說明 |
 | :--- | :--- |
-| `GTD.SelectMap(...)` / `GTD.RawSelectMap(...)` | 選擇關卡地圖 |
+| `GTD.SelectMap(...)` / `GTD.RawSelectMap(...)` | 選擇關卡地圖。第 3 參數模式：`"night"`、`"turkey"`、`"freeze"`、`"elf"`，省略為普通模式 |
 | `GTD.SelectDifficulty(...)` | 選擇關卡難度 |
 | `GTD.NavigateToLobbyForMap(...)` | 導航至支援指定地圖的大廳 |
 | `GTD.SetLobbyMaxPlayers(...)` | 設定大廳人數上限 |

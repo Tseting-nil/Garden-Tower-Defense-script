@@ -107,6 +107,7 @@ local i18n = {
 		op_ability = "塔能力 %s (#%d)",
 		op_targeting = "調整策略 %s (#%d) → %s",
 		op_sellall = "清除全部塔",
+		op_pulllever = "拉下輸送帶拉桿",
 		op_buyplot = "購買地塊 #%s",
 		op_skipwave = "手動跳波",
 		op_autoskip_on = "設定自動跳波：開",
@@ -139,6 +140,7 @@ local i18n = {
 		op_ability = "Ability %s (#%d)",
 		op_targeting = "Targeting %s (#%d) → %s",
 		op_sellall = "Sell All Towers",
+		op_pulllever = "Pull Conveyor Lever",
 		op_buyplot = "Buy Plot #%s",
 		op_skipwave = "Manual Skip Wave",
 		op_autoskip_on = "Set Auto Skip: On",
@@ -284,12 +286,15 @@ end
 -- ============================================================
 -- 狀態管理與進度更新
 -- ============================================================
+-- 背景平行執行的操作：不佔用順序指標，狀態由 API 自己寫回 op.status
+local BACKGROUND_OPS = { autoupgrade = true, pulllever = true }
+
 local function moveToNextOp()
 	local Scripttable, Mainfunction = getGTD()
 	-- 尋找下一個非 autoupgrade 的操作
 	for i = current_index + 1, #Scripttable.queue do
 		local op = Scripttable.queue[i]
-		if op.type ~= "autoupgrade" then
+		if not BACKGROUND_OPS[op.type] then
 			op.status = "running"
 			current_index = i
 			return
@@ -307,14 +312,14 @@ local function resetStatuses()
 	
 	-- 自動升級 (autoupgrade) 在背景平行等待，初始化直接給 running 狀態
 	for _, op in ipairs(Scripttable.queue) do
-		if op.type == "autoupgrade" then
+		if BACKGROUND_OPS[op.type] then
 			op.status = "running"
 		end
 	end
 
 	-- 設定第一個非 autoupgrade 的操作為執行中
 	for idx, op in ipairs(Scripttable.queue) do
-		if op.type ~= "autoupgrade" then
+		if not BACKGROUND_OPS[op.type] then
 			op.status = "running"
 			current_index = idx
 			break
@@ -345,7 +350,7 @@ local function syncRunningQueue()
 	-- 將此索引之前的所有非 autoupgrade 項目標記為 completed
 	for i = 1, max_completed_idx do
 		local op = Scripttable.queue[i]
-		if op.type ~= "autoupgrade" then
+		if not BACKGROUND_OPS[op.type] then
 			op.status = "completed"
 		end
 	end
@@ -355,7 +360,7 @@ local function syncRunningQueue()
 	local found_running = false
 	for i = current_index, #Scripttable.queue do
 		local op = Scripttable.queue[i]
-		if op.type ~= "autoupgrade" then
+		if not BACKGROUND_OPS[op.type] then
 			op.status = "running"
 			current_index = i
 			found_running = true
@@ -658,6 +663,8 @@ local function initUIList()
 			detailStr = string.format(L.op_targeting, tName, op.order, ({ "First", "Last", "Central", "Weakest", "Strongest", "Closest", "Random" })[op.mode] or tostring(op.mode))
 		elseif op.type == "sellall" then
 			detailStr = L.op_sellall
+		elseif op.type == "pulllever" then
+			detailStr = L.op_pulllever
 		elseif op.type == "buyplot" then
 			detailStr = string.format(L.op_buyplot, tostring(op.plotId))
 		elseif op.type == "skipwave" then

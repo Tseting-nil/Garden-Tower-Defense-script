@@ -54,8 +54,7 @@ local gameSettings = {
 	mapId = "Unknown",
 	difficulty = "Unknown",
 	modifier = "None",
-	night = false,
-	turkey = false,
+	modeId = nil, -- 活動模式 id（night/turkey/freeze/elf），重播 SelectMap 第 3 參數
 }
 
 -- === 腳本設定 ===
@@ -248,6 +247,7 @@ local Lang = {
 		logSell = "刪除塔 #%d: %s  +%.1fs",
 		logSellUnknown = "刪除塔 [id:%s] (未追蹤)  +%.1fs",
 		logSellAll = "清除全部塔  +%.1fs",
+		logLever = "拉下輸送帶拉桿  +%.1fs",
 		logBuyPlot = "購買地塊 #%d  $%d  +%.1fs",
 		logAbility = "塔能力 #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "塔能力 [id:%s] %s (未追蹤)  +%.1fs",
@@ -289,6 +289,8 @@ local Lang = {
 		["Toggle"] = "切換",
 		commentModeTurkey = "活動模式（火雞）；普通模式請拿掉第 3 參數",
 		commentModeNight = "活動模式（夜間）；普通模式請拿掉第 3 參數",
+		commentModeFreeze = "活動模式（冰凍）；普通模式請拿掉第 3 參數",
+		commentModeElf = "活動模式（精靈）；普通模式請拿掉第 3 參數",
 	},
 	en = {
 		titleMain = "Garden Tower | Tracker",
@@ -352,6 +354,7 @@ local Lang = {
 		logSell = "Sell #%d: %s  +%.1fs",
 		logSellUnknown = "Sell [id:%s] (untracked)  +%.1fs",
 		logSellAll = "Sell all towers  +%.1fs",
+		logLever = "Conveyor lever pulled  +%.1fs",
 		logBuyPlot = "Buy plot #%d  $%d  +%.1fs",
 		logAbility = "Ability #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "Ability [id:%s] %s (untracked)  +%.1fs",
@@ -393,6 +396,8 @@ local Lang = {
 		["Toggle"] = "Toggle",
 		commentModeTurkey = "Event mode (Turkey); remove 3rd param for Normal",
 		commentModeNight = "Event mode (Night); remove 3rd param for Normal",
+		commentModeFreeze = "Event mode (Freeze); remove 3rd param for Normal",
+		commentModeElf = "Event mode (Elf); remove 3rd param for Normal",
 	},
 }
 
@@ -473,6 +478,7 @@ local BuyPlotRemote = nil -- 活動地塊：RemoteEvents.BuyPlot:FireServer(plot
 -- Ext.AutoSkipRemote  = RemoteEvents.SetAutoSkip:FireServer(bool)
 -- Ext.targetingLog    = 塔策略記錄 { gameId, order, mode, elapsed }
 local Ext = { targetingLog = {} }
+Ext.leverLog = {} -- 輸送帶拉桿（掛在 Ext 上，避免主 chunk 暫存器超限）
 
 -- ===== 遊戲 1.76.0：關卡狀態搬到 workspace.Contexts.<RunId>（Folder）=====
 -- 舊版屬性在 workspace（GameStartTime/Difficulty/MapId/Night/BaseHP…），新版在 Context 資料夾上，
@@ -482,6 +488,13 @@ Ext.GetContext = function()
 	local ctxs = workspace:FindFirstChild("Contexts")
 	if not ctxs then
 		return nil
+	end
+
+	-- 玩家屬性 Context 指向目前所在的關卡；重開局時舊資料夾可能短暫並存，不能靠猜
+	local currentId = game:GetService("Players").LocalPlayer:GetAttribute("Context")
+	local current = type(currentId) == "string" and ctxs:FindFirstChild(currentId)
+	if current then
+		return current
 	end
 
 	local children = ctxs:GetChildren()
@@ -548,6 +561,23 @@ Ext.ConfigField = function(ctx, key)
 	end)
 	return ok and type(data) == "table" and data[key] or nil
 end
+-- 活動模式：Config.variant 就是大廳選圖時送的模式 id；其餘欄位是沒有 variant 時的備援。
+Ext.MODE_LABELS = { night = "Night", turkey = "Turkey", freeze = "Freeze", elf = "Elf" }
+Ext.ModeFromContext = function(ctx)
+	local variant = Ext.ConfigField(ctx, "variant")
+	if Ext.MODE_LABELS[variant] then
+		return variant
+	elseif Ext.ConfigField(ctx, "elves") == true then
+		return "elf"
+	elseif Ext.ConfigField(ctx, "freezeStage") ~= nil then
+		return "freeze"
+	elseif Ext.ConfigField(ctx, "turkey") == true or workspace:GetAttribute("Turkey") == true then
+		return "turkey"
+	elseif Ext.ConfigField(ctx, "night") == true or workspace:GetAttribute("Night") == true then
+		return "night"
+	end
+	return nil
+end
 Ext.WA = function(name)
 	local ctx = Ext.GetContext()
 	if ctx then
@@ -557,10 +587,8 @@ Ext.WA = function(name)
 		end
 		if name == "MapId" then
 			return Ext.ConfigField(ctx, "mapId") or workspace:GetAttribute(name)
-		elseif name == "Night" then
-			return (Ext.ConfigField(ctx, "night") == true) and true or workspace:GetAttribute(name)
-		elseif name == "Turkey" then
-      return Ext.ConfigField(ctx, "turkey") == true or Ext.ConfigField(ctx, "turkeyMode") == true or Ext.ConfigField(ctx, "gameMode") == "turkey" or workspace:GetAttribute("Turkey") == true or workspace:GetAttribute("turkey") == true
+		elseif name == "Mode" then
+			return Ext.ModeFromContext(ctx)
 		elseif name == "BaseHP" then
 			v = ctx:GetAttribute("BaseHP_1")
 			if v ~= nil then
@@ -570,13 +598,42 @@ Ext.WA = function(name)
 	end
 	return workspace:GetAttribute(name)
 end
+Ext.SyncMode = function()
+	gameSettings.modeId = Ext.WA("Mode")
+	gameSettings.modifier = Ext.MODE_LABELS[gameSettings.modeId] or "None"
+end
+-- 重開局會換一個新的 Context 資料夾，綁在舊資料夾上的訊號永遠不會再觸發；
+-- 因此定期檢查並改綁到目前的 Context，改綁當下補呼叫一次 callback（新資料夾的屬性可能早已寫好）
 Ext.WAChanged = function(name)
-	local ctx = Ext.GetContext()
-	if ctx then
-		local key = (name == "MapId" or name == "Night" or name == "Turkey") and "Config" or name
-		return ctx:GetAttributeChangedSignal(key)
-	end
-	return workspace:GetAttributeChangedSignal(name)
+	local key = (name == "MapId" or name == "Mode") and "Config" or name
+	return {
+		Connect = function(_, callback)
+			local bound = nil
+			local connection = nil
+			local function rebind()
+				local ctx = Ext.GetContext()
+				if connection and ctx == bound then
+					return false
+				end
+				if connection then
+					connection:Disconnect()
+				end
+				bound = ctx
+				local signal = ctx and ctx:GetAttributeChangedSignal(key) or workspace:GetAttributeChangedSignal(name)
+				connection = signal:Connect(callback)
+				return true
+			end
+			rebind()
+			task.spawn(function()
+				while true do
+					task.wait(0.5)
+					if rebind() then
+						task.spawn(callback)
+					end
+				end
+			end)
+		end,
+	}
 end
 -- 地圖資料夾（Context.Map 或舊版 workspace.Map）
 Ext.GetMapFolder = function()
@@ -2400,6 +2457,8 @@ local function writeOp(lines, op)
 	elseif op.type == "sellall" then
 		-- 一鍵清場（時間閘門；清掉場上全部塔）。重播時 GTD 會清掉當輪所有 order 綁定。
 		table.insert(lines, string.format("\tGTD.AddSellAll(%s) -- sell all %s", gate, tag))
+	elseif op.type == "lever" then
+		table.insert(lines, string.format("\tGTD.AddPullLever(%s) -- pull conveyor lever %s", gate, tag))
 	elseif op.type == "gamesetting" then
 		if op.name == "AutoSkipWave" then
 			table.insert(lines, string.format("\tGTD.AddSetAutoSkip(%s, %s) -- Auto Skip %s %s",
@@ -2481,6 +2540,12 @@ local function buildOperations()
 		table.insert(operations, {
 			type = "sellall",
 			elapsed = sa.elapsed or 0,
+		})
+	end
+	for _, pull in ipairs(Ext.leverLog) do
+		table.insert(operations, {
+			type = "lever",
+			elapsed = pull.elapsed or 0,
 		})
 	end
 	for _, sp in ipairs(speedChangeLog) do
@@ -2673,7 +2738,7 @@ local function applyTablePriceCorrection(operations)
 end
 
 local function generateScript(mode)
-	if nextOrder <= 1 and #upgradeLog == 0 and #skipWaveLog == 0 and #gameSettingLog == 0 and #buyPlotLog == 0 then
+	if nextOrder <= 1 and #upgradeLog == 0 and #skipWaveLog == 0 and #gameSettingLog == 0 and #buyPlotLog == 0 and #Ext.leverLog == 0 then
 		addLog(T("logNoOps"), Theme.Warning)
 		return nil
 	end
@@ -2740,14 +2805,11 @@ local function generateScript(mode)
 			table.concat(towerLits, ", ")))
 	end
 	if hasMap and hasDif then
-		if gameSettings.turkey or Ext.WA("Turkey") == true then
+		local modeId = gameSettings.modeId or Ext.WA("Mode")
+		if modeId then
 			table.insert(fullLines, string.format(
-				'\tGTD.SelectMap("%s", "%s", "turkey") -- %s',
-				gameSettings.mapId, gameSettings.difficultyId, T("commentModeTurkey")))
-		elseif gameSettings.night or Ext.WA("Night") == true then
-			table.insert(fullLines, string.format(
-				'\tGTD.SelectMap("%s", "%s", "night") -- %s',
-				gameSettings.mapId, gameSettings.difficultyId, T("commentModeNight")))
+				'\tGTD.SelectMap("%s", "%s", "%s") -- %s',
+				gameSettings.mapId, gameSettings.difficultyId, modeId, T("commentMode" .. Ext.MODE_LABELS[modeId])))
 		else
 			table.insert(fullLines, string.format(
 				'\tGTD.SelectMap("%s", "%s")',
@@ -3224,6 +3286,7 @@ resetBtn.MouseButton1Click:Connect(function()
 	speedChangeLog = {}
 	abilityLog = {}
 	Ext.targetingLog = {}
+	Ext.leverLog = {}
 	gameSettingLog = {}
 	gameStartAutoSkipWave = false
 	lastDetectedSpeed = 1
@@ -3254,15 +3317,7 @@ resetBtn.MouseButton1Click:Connect(function()
 	-- Difficulty 屬性監聽持續維護，重置不需重讀。
 	pcall(function()
 		gameSettings.mapId = Ext.WA("MapId") or gameSettings.mapId or "Unknown"
-		gameSettings.night = Ext.WA("Night") == true
-		gameSettings.turkey = Ext.WA("Turkey") == true
-		if gameSettings.turkey then
-			gameSettings.modifier = "Turkey"
-		elseif gameSettings.night then
-			gameSettings.modifier = "Night"
-		else
-			gameSettings.modifier = "None"
-		end
+		Ext.SyncMode()
 	end)
 
 	for _, child in pairs(scrollFrame:GetChildren()) do
@@ -3653,32 +3708,15 @@ local function InitTracker()
 		gameSettings.mapId = Ext.WA("MapId") or "Unknown"
 		gameSettings.difficulty = normalizeDifficulty(Ext.WA("Difficulty"))
 		gameSettings.difficultyId = Ext.WA("Difficulty") -- 原始 id（dif_insane），重播投票用
-		gameSettings.night = Ext.WA("Night") == true -- 夜間（活動）模式，重播 SelectMap 第 3 參數
-		gameSettings.turkey = Ext.WA("Turkey") == true -- 火雞（活動）模式，重播 SelectMap 第 3 參數
-		if gameSettings.turkey then
-			gameSettings.modifier = "Turkey"
-		elseif gameSettings.night then
-			gameSettings.modifier = "Night"
-		else
-			gameSettings.modifier = "None"
-		end
+		Ext.SyncMode()
 		lastDetectedSpeed = detectGameSpeedNum()
 
 		local function refreshMode()
-			gameSettings.night = Ext.WA("Night") == true
-			gameSettings.turkey = Ext.WA("Turkey") == true
-			if gameSettings.turkey then
-				gameSettings.modifier = "Turkey"
-			elseif gameSettings.night then
-				gameSettings.modifier = "Night"
-			else
-				gameSettings.modifier = "None"
-			end
+			Ext.SyncMode()
 			updateInfoLabel()
 		end
 
-		Ext.WAChanged("Turkey"):Connect(refreshMode)
-		Ext.WAChanged("Night"):Connect(refreshMode)
+		Ext.WAChanged("Mode"):Connect(refreshMode)
 
 		-- 地圖切換監聽（雙圖流程）
 		Ext.WAChanged("MapId"):Connect(function()
@@ -3742,6 +3780,26 @@ local function InitTracker()
 				end
 			end
 		end)
+
+		-- 輸送帶拉桿（地圖能力）：按 E 走 ProximityPrompt、沒有遠程可攔，改看關卡屬性的剩餘次數是否減少
+		do
+			local lastPulls = nil
+			local function onPullsChanged()
+				local left = Ext.WA("LeverPullsLeft")
+				if type(left) ~= "number" then
+					lastPulls = nil
+					return
+				end
+				if lastPulls and left < lastPulls and isGameRunning then
+					local elapsed = getElapsed()
+					table.insert(Ext.leverLog, { elapsed = elapsed })
+					addLog(T("logLever"):format(elapsed), Color3.fromRGB(255, 170, 90))
+				end
+				lastPulls = left
+			end
+			Ext.WAChanged("LeverPullsLeft"):Connect(onPullsChanged)
+			onPullsChanged()
+		end
 
 		-- === Namecall Handlers ===
 		local NamecallHandlers = {}

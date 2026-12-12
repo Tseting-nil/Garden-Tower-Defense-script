@@ -50,6 +50,7 @@ Queue actions using `GTD.Add*`, then call `GTD.ExecuteQueue()` to execute them i
 | `GTD.AddSellTower(order, gate)` | Queues unit sell |
 | `GTD.AddTowerAbility(order, gate)` | Queues unit ability activation for `order` |
 | `GTD.AddSellAll(gate)` | Queues selling all placed units and clears current round `order` bindings |
+| `GTD.AddPullLever(gate)` | Queues pulling the conveyor lever (Christmas map, once per match; after the gate it waits up to 60 s for enemies) |
 | `GTD.AddSetTargeting(order, mode, gate)` | Queues changing a unit's targeting mode |
 | `GTD.AddToggleAutoUpgrade(order, gate)` | Queues toggling auto-upgrade for a unit |
 | `GTD.AddSkipWave(gate)` | Queues wave skip |
@@ -70,6 +71,7 @@ Queue actions using `GTD.Add*`, then call `GTD.ExecuteQueue()` to execute them i
 | `GTD.ActivateAbility(...)` | Immediately activates a unit ability |
 | `GTD.SetTargeting(...)` | Immediately sets unit targeting mode |
 | `GTD.SellAll()` | Immediately sells all units |
+| `GTD.PullLever()` | Immediately pulls the conveyor lever |
 | `GTD.AutoReplay(value)` | Enables or disables automatic replay after match end |
 | `GTD.ResumeAutoReplay()` | Resumes the auto-replay monitor |
 | `GTD.SetRetryOptions(...)` | Configures retry behavior |
@@ -118,7 +120,7 @@ GTD.SetJitter({
 
 | API | Description |
 | :--- | :--- |
-| `GTD.SelectMap(...)` / `GTD.RawSelectMap(...)` | Selects a map in the lobby |
+| `GTD.SelectMap(...)` / `GTD.RawSelectMap(...)` | Selects a map in the lobby. 3rd argument mode: `"night"`, `"turkey"`, `"freeze"`, `"elf"`; omit for classic |
 | `GTD.SelectDifficulty(...)` | Selects stage difficulty |
 | `GTD.NavigateToLobbyForMap(...)` | Navigates to a lobby supporting the target map |
 | `GTD.SetLobbyMaxPlayers(...)` | Sets lobby max player count |
