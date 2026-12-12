@@ -248,6 +248,8 @@ local Lang = {
 		logSellUnknown = "刪除塔 [id:%s] (未追蹤)  +%.1fs",
 		logSellAll = "清除全部塔  +%.1fs",
 		logLever = "拉下輸送帶拉桿  +%.1fs",
+		logWandBuff = "法杖強化塔 #%d",
+		logWandFound = "偵測到永霜權杖，腳本會一併裝備並自動化",
 		logBuyPlot = "購買地塊 #%d  $%d  +%.1fs",
 		logAbility = "塔能力 #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "塔能力 [id:%s] %s (未追蹤)  +%.1fs",
@@ -291,6 +293,7 @@ local Lang = {
 		commentModeNight = "活動模式（夜間）；普通模式請拿掉第 3 參數",
 		commentModeFreeze = "活動模式（冰凍）；普通模式請拿掉第 3 參數",
 		commentModeElf = "活動模式（精靈）；普通模式請拿掉第 3 參數",
+		commentFrostWand = "永霜權杖：自動射冰球 / 強化塔 / 暴風雪",
 	},
 	en = {
 		titleMain = "Garden Tower | Tracker",
@@ -355,6 +358,8 @@ local Lang = {
 		logSellUnknown = "Sell [id:%s] (untracked)  +%.1fs",
 		logSellAll = "Sell all towers  +%.1fs",
 		logLever = "Conveyor lever pulled  +%.1fs",
+		logWandBuff = "Sceptre buffed tower #%d",
+		logWandFound = "Everfrost Sceptre detected; the script will equip and automate it",
 		logBuyPlot = "Buy plot #%d  $%d  +%.1fs",
 		logAbility = "Ability #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "Ability [id:%s] %s (untracked)  +%.1fs",
@@ -398,6 +403,7 @@ local Lang = {
 		commentModeNight = "Event mode (Night); remove 3rd param for Normal",
 		commentModeFreeze = "Event mode (Freeze); remove 3rd param for Normal",
 		commentModeElf = "Event mode (Elf); remove 3rd param for Normal",
+		commentFrostWand = "Everfrost Sceptre: auto orbs / tower buffs / snowstorm",
 	},
 }
 
@@ -479,6 +485,24 @@ local BuyPlotRemote = nil -- 活動地塊：RemoteEvents.BuyPlot:FireServer(plot
 -- Ext.targetingLog    = 塔策略記錄 { gameId, order, mode, elapsed }
 local Ext = { targetingLog = {} }
 Ext.leverLog = {} -- 輸送帶拉桿（掛在 Ext 上，避免主 chunk 暫存器超限）
+-- 永霜權杖（手持道具，不會出現在放置紀錄裡）
+Ext.wandSeen = false -- 本場身上帶過法杖
+Ext.wandBuffs = {} -- 被法杖強化過的塔（放置序號，最多 4，先進先出同伺服器）
+Ext.findFrostWand = function(inHandOnly)
+	local player = game:GetService("Players").LocalPlayer
+	local containers = { player.Character }
+	if not inHandOnly then
+		table.insert(containers, player:FindFirstChildOfClass("Backpack"))
+	end
+	for _, container in pairs(containers) do
+		for _, tool in ipairs(container:GetChildren()) do
+			if tool:IsA("Tool") and tool:GetAttribute("ItemID") == "tl_unitplacer_unit_frost_wand" then
+				return tool
+			end
+		end
+	end
+	return nil
+end
 
 -- ===== 遊戲 1.76.0：關卡狀態搬到 workspace.Contexts.<RunId>（Folder）=====
 -- 舊版屬性在 workspace（GameStartTime/Difficulty/MapId/Night/BaseHP…），新版在 Context 資料夾上，
@@ -2794,6 +2818,11 @@ local function generateScript(mode)
 	local hasMap = type(gameSettings.mapId) == "string" and gameSettings.mapId:match("^map_") ~= nil
 	local hasDif = gameSettings.difficultyId ~= nil and gameSettings.difficultyId ~= ""
 	table.insert(fullLines, "if GTD.IsLobby() then")
+	-- 法杖不是放置出來的塔，身上帶著（或錄到強化）就一起裝備並啟用自動化
+	local useFrostWand = Ext.wandSeen or #Ext.wandBuffs > 0 or Ext.findFrostWand() ~= nil
+	if useFrostWand and not table.find(usedTowers, "unit_frost_wand") then
+		table.insert(usedTowers, "unit_frost_wand")
+	end
 	-- 大廳：先裝備錄製用到的塔，再選圖
 	if #usedTowers > 0 then
 		local towerLits = {}
@@ -2830,6 +2859,11 @@ local function generateScript(mode)
 		table.insert(fullLines, string.format('\tGTD.SelectDifficulty("%s")', gameSettings.difficultyId))
 	end
 	table.insert(fullLines, string.format("\tGTD.AddSetAutoSkip(%s, 0)", gameStartAutoSkipWave and "true" or "false"))
+	if useFrostWand then
+		local wandArgs = #Ext.wandBuffs > 0 and string.format("{ buff = { %s } }", table.concat(Ext.wandBuffs, ", ")) or ""
+		table.insert(fullLines, string.format("\tif GTD.AutoFrostWand then GTD.AutoFrostWand(%s) end -- %s",
+			wandArgs, T("commentFrostWand")))
+	end
 	table.insert(fullLines, "\t-- Start")
 	for _, op in ipairs(operations) do
 		writeOp(fullLines, op)
@@ -3287,6 +3321,8 @@ resetBtn.MouseButton1Click:Connect(function()
 	abilityLog = {}
 	Ext.targetingLog = {}
 	Ext.leverLog = {}
+	Ext.wandBuffs = {}
+	Ext.wandSeen = false
 	gameSettingLog = {}
 	gameStartAutoSkipWave = false
 	lastDetectedSpeed = 1
@@ -3690,12 +3726,12 @@ local function InitTracker()
 		local RF = ReplicatedStorage:WaitForChild("RemoteFunctions", 10)
 		PlaceTowerRemote = RF:WaitForChild("PlaceUnit", 10)
 		SellTowerRemote = RF:WaitForChild("SellUnit", 10)
-		SkipWaveRemote = RF:WaitForChild("SkipWave", 10)
 		GamemodeRemote = RF:WaitForChild("PlaceDifficultyVote", 10) -- 難度投票
 		TowerAbilityRemote = RF:FindFirstChild("ActivateUnitAbility")
 		SellAllRemote = RF:FindFirstChild("SellAll") -- 一鍵清場（無參數）
 		local RE = ReplicatedStorage:FindFirstChild("RemoteEvents")
 		BuyPlotRemote = RE and RE:FindFirstChild("BuyPlot") -- 活動地塊（非活動地圖可能無）
+		SkipWaveRemote = RE and RE:FindFirstChild("SkipWave")
 		-- 變速已改成 RemoteEvent（FireServer(speed)），舊的 RemoteFunctions.ChangeTickSpeed 已移除
 		GameSpeedRemote = RE and RE:FindFirstChild("ChangeTickSpeed")
 		Ext.TargetingRemote = RE and RE:FindFirstChild("Entity_ChangeTargetingMode")
@@ -3800,6 +3836,17 @@ local function InitTracker()
 			Ext.WAChanged("LeverPullsLeft"):Connect(onPullsChanged)
 			onPullsChanged()
 		end
+
+		-- 法杖不會產生任何操作紀錄，只能看身上有沒有帶：整場輪詢，看過就記住（結束後工具可能被收走）
+		task.spawn(function()
+			while true do
+				if not Ext.wandSeen and Ext.findFrostWand() then
+					Ext.wandSeen = true
+					addLog(T("logWandFound"), Color3.fromRGB(150, 220, 255))
+				end
+				task.wait(1)
+			end
+		end)
 
 		-- === Namecall Handlers ===
 		local NamecallHandlers = {}
@@ -3931,24 +3978,19 @@ local function InitTracker()
 			return result
 		end
 
-		-- 花園塔防：SkipWave / ChangeTickSpeed / PlaceDifficultyVote 皆 RemoteFunction(InvokeServer)
-		NamecallHandlers.InvokeServer.SkipWave = function(_, _, result)
-			if readAutoSkipWave() then
-				return result
+		-- 花園塔防：PlaceDifficultyVote 是 RemoteFunction；SkipWave / ChangeTickSpeed 是 RemoteEvent
+		NamecallHandlers.FireServer.SkipWave = function()
+			if not isGameRunning then
+				return
 			end
-
-			if isGameRunning then
-				local elapsed = getElapsed()
-				table.insert(skipWaveLog, {
-					elapsed = elapsed,
-				})
-
-				queueHookTask(function()
-					addLog(T("logSkipWave"):format(elapsed), Color3.fromRGB(150, 150, 255))
-				end)
-			end
-
-			return result
+			local elapsed = getElapsed()
+			queueHookTask(function()
+				if readAutoSkipWave() then
+					return
+				end
+				table.insert(skipWaveLog, { elapsed = elapsed })
+				addLog(T("logSkipWave"):format(elapsed), Color3.fromRGB(150, 150, 255))
+			end)
 		end
 
 		-- 變速：RemoteEvents.ChangeTickSpeed:FireServer(speed)。hook 內只做純 Lua 記錄（同 BuyPlot），result 為 nil。
@@ -4037,6 +4079,31 @@ local function InitTracker()
 		-- 活動地塊：BuyPlot:FireServer(plotId)。hook 內只做純 Lua（同 SellAll 的 namecall 禁令，
 		-- GetAttribute 也是 namecall）；讀價格/確認解鎖交給 queueHookTask（hook 外、elevated）。
 		-- 伺服器可能拒絕（沒拿鐮刀/太遠/錢不夠/不相鄰）→ 等 PlotUnlocked 變 true 才記錄。
+		NamecallHandlers.FireServer.ToolEvent = function(args)
+			local data = args[3]
+			if args[2] ~= "Cast" or type(data) ~= "table" or not isGameRunning then
+				return
+			end
+			local order = idToOrder[data.Target]
+			if not order then
+				return
+			end
+			queueHookTask(function()
+				if not Ext.findFrostWand(true) then
+					return
+				end
+				local index = table.find(Ext.wandBuffs, order)
+				if index then
+					table.remove(Ext.wandBuffs, index)
+				end
+				table.insert(Ext.wandBuffs, order)
+				if #Ext.wandBuffs > 4 then
+					table.remove(Ext.wandBuffs, 1)
+				end
+				addLog(T("logWandBuff"):format(order), Color3.fromRGB(150, 220, 255))
+			end)
+		end
+
 		NamecallHandlers.FireServer.BuyPlot = function(args)
 			local plotId = args[1]
 			if type(plotId) ~= "number" or not isGameRunning then
@@ -4107,11 +4174,6 @@ local function InitTracker()
 					-- ⚠️ handler 只做純 Lua 記錄（嚴禁 namecall，原因見其定義）；pcall 包住絕不影響原呼叫。
 					-- 記完「不 return」，落到底部 return oldNamecall(self, ...) 原生轉發（無參數、清場照常執行）。
 					pcall(NamecallHandlers.InvokeServer.SellAll)
-				elseif self == SkipWaveRemote then
-					local res = table.pack(oldNamecall(self, ...))
-					local args = { ... }
-					NamecallHandlers.InvokeServer.SkipWave(self, args, res[1])
-					return table.unpack(res, 1, res.n)
 				elseif self == GamemodeRemote then
 					local res = table.pack(oldNamecall(self, ...))
 					local args = { ... }
@@ -4149,6 +4211,8 @@ local function InitTracker()
 					pcall(NamecallHandlers.FireServer.BuyPlot, { ... })
 				elseif GameSpeedRemote and self == GameSpeedRemote then
 					pcall(NamecallHandlers.FireServer.GameSpeed, self, { ... }, nil)
+				elseif SkipWaveRemote and self == SkipWaveRemote then
+					pcall(NamecallHandlers.FireServer.SkipWave)
 				else
 					-- Entity_* 遠程由伺服器隨單位動態建立（開局初始化時可能還不存在），不能靠初始化時抓的實例比對，
 					-- 改用名稱判斷（屬性讀取不是 namecall，hook 內安全）。
@@ -4160,6 +4224,8 @@ local function InitTracker()
 							pcall(NamecallHandlers.FireServer.Targeting, { ... })
 						elseif remoteName == "SetAutoSkip" then
 							pcall(NamecallHandlers.FireServer.AutoSkip, { ... })
+						elseif remoteName == "ToolEvent" then
+							pcall(NamecallHandlers.FireServer.ToolEvent, { ... })
 						end
 					end
 				end
