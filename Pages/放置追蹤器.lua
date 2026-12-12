@@ -3726,12 +3726,12 @@ local function InitTracker()
 		local RF = ReplicatedStorage:WaitForChild("RemoteFunctions", 10)
 		PlaceTowerRemote = RF:WaitForChild("PlaceUnit", 10)
 		SellTowerRemote = RF:WaitForChild("SellUnit", 10)
-		SkipWaveRemote = RF:WaitForChild("SkipWave", 10)
 		GamemodeRemote = RF:WaitForChild("PlaceDifficultyVote", 10) -- 難度投票
 		TowerAbilityRemote = RF:FindFirstChild("ActivateUnitAbility")
 		SellAllRemote = RF:FindFirstChild("SellAll") -- 一鍵清場（無參數）
 		local RE = ReplicatedStorage:FindFirstChild("RemoteEvents")
 		BuyPlotRemote = RE and RE:FindFirstChild("BuyPlot") -- 活動地塊（非活動地圖可能無）
+		SkipWaveRemote = RE and RE:FindFirstChild("SkipWave")
 		-- 變速已改成 RemoteEvent（FireServer(speed)），舊的 RemoteFunctions.ChangeTickSpeed 已移除
 		GameSpeedRemote = RE and RE:FindFirstChild("ChangeTickSpeed")
 		Ext.TargetingRemote = RE and RE:FindFirstChild("Entity_ChangeTargetingMode")
@@ -3978,24 +3978,19 @@ local function InitTracker()
 			return result
 		end
 
-		-- 花園塔防：SkipWave / ChangeTickSpeed / PlaceDifficultyVote 皆 RemoteFunction(InvokeServer)
-		NamecallHandlers.InvokeServer.SkipWave = function(_, _, result)
-			if readAutoSkipWave() then
-				return result
+		-- 花園塔防：PlaceDifficultyVote 是 RemoteFunction；SkipWave / ChangeTickSpeed 是 RemoteEvent
+		NamecallHandlers.FireServer.SkipWave = function()
+			if not isGameRunning then
+				return
 			end
-
-			if isGameRunning then
-				local elapsed = getElapsed()
-				table.insert(skipWaveLog, {
-					elapsed = elapsed,
-				})
-
-				queueHookTask(function()
-					addLog(T("logSkipWave"):format(elapsed), Color3.fromRGB(150, 150, 255))
-				end)
-			end
-
-			return result
+			local elapsed = getElapsed()
+			queueHookTask(function()
+				if readAutoSkipWave() then
+					return
+				end
+				table.insert(skipWaveLog, { elapsed = elapsed })
+				addLog(T("logSkipWave"):format(elapsed), Color3.fromRGB(150, 150, 255))
+			end)
 		end
 
 		-- 變速：RemoteEvents.ChangeTickSpeed:FireServer(speed)。hook 內只做純 Lua 記錄（同 BuyPlot），result 為 nil。
@@ -4179,11 +4174,6 @@ local function InitTracker()
 					-- ⚠️ handler 只做純 Lua 記錄（嚴禁 namecall，原因見其定義）；pcall 包住絕不影響原呼叫。
 					-- 記完「不 return」，落到底部 return oldNamecall(self, ...) 原生轉發（無參數、清場照常執行）。
 					pcall(NamecallHandlers.InvokeServer.SellAll)
-				elseif self == SkipWaveRemote then
-					local res = table.pack(oldNamecall(self, ...))
-					local args = { ... }
-					NamecallHandlers.InvokeServer.SkipWave(self, args, res[1])
-					return table.unpack(res, 1, res.n)
 				elseif self == GamemodeRemote then
 					local res = table.pack(oldNamecall(self, ...))
 					local args = { ... }
@@ -4221,6 +4211,8 @@ local function InitTracker()
 					pcall(NamecallHandlers.FireServer.BuyPlot, { ... })
 				elseif GameSpeedRemote and self == GameSpeedRemote then
 					pcall(NamecallHandlers.FireServer.GameSpeed, self, { ... }, nil)
+				elseif SkipWaveRemote and self == SkipWaveRemote then
+					pcall(NamecallHandlers.FireServer.SkipWave)
 				else
 					-- Entity_* 遠程由伺服器隨單位動態建立（開局初始化時可能還不存在），不能靠初始化時抓的實例比對，
 					-- 改用名稱判斷（屬性讀取不是 namecall，hook 內安全）。
