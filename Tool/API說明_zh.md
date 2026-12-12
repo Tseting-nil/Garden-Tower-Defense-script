@@ -51,6 +51,7 @@
 | `GTD.AddTowerAbility(order, gate)` | 加入觸發塔能力操作（依 `order` 指定塔） |
 | `GTD.AddSellAll(gate)` | 加入一鍵清場（清空場上所有塔與當輪 `order` 綁定） |
 | `GTD.AddPullLever(gate)` | 加入拉下輸送帶拉桿（聖誕地圖，每場一次；到點後等場上有敵人才拉，最多等 60 秒） |
+| `GTD.AutoFrostWand(options)` | 永霜權杖自動化（背景執行，不進佇列；需把 `unit_frost_wand` 一起裝備）。`options` 省略＝全開；`{ orb = bool, buff = true/false/{放置序號...}, storm = bool }`；`buff = true` 自動強化最貴的 4 座塔；傳 `false` 停止。冰球射程 50，角色要站在路線附近 |
 | `GTD.AddSetTargeting(order, mode, gate)` | 加入調整塔攻擊目標策略 |
 | `GTD.AddToggleAutoUpgrade(order, gate)` | 加入切換自動升級操作 |
 | `GTD.AddSkipWave(gate)` | 加入跳波操作 |

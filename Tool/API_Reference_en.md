@@ -51,6 +51,7 @@ Queue actions using `GTD.Add*`, then call `GTD.ExecuteQueue()` to execute them i
 | `GTD.AddTowerAbility(order, gate)` | Queues unit ability activation for `order` |
 | `GTD.AddSellAll(gate)` | Queues selling all placed units and clears current round `order` bindings |
 | `GTD.AddPullLever(gate)` | Queues pulling the conveyor lever (Christmas map, once per match; after the gate it waits up to 60 s for enemies) |
+| `GTD.AutoFrostWand(options)` | Automates the Everfrost Sceptre in the background (not queued; equip `unit_frost_wand` too). Omit `options` to enable everything; `{ orb = bool, buff = true/false/{placement orders...}, storm = bool }`; `buff = true` buffs the 4 most expensive towers; pass `false` to stop. Orb range is 50, so keep your character near the track |
 | `GTD.AddSetTargeting(order, mode, gate)` | Queues changing a unit's targeting mode |
 | `GTD.AddToggleAutoUpgrade(order, gate)` | Queues toggling auto-upgrade for a unit |
 | `GTD.AddSkipWave(gate)` | Queues wave skip |
