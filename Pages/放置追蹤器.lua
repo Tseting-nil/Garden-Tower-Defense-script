@@ -249,6 +249,7 @@ local Lang = {
 		logSellAll = "清除全部塔  +%.1fs",
 		logLever = "拉下輸送帶拉桿  +%.1fs",
 		logWandBuff = "法杖強化塔 #%d",
+		logWandFound = "偵測到永霜權杖，腳本會一併裝備並自動化",
 		logBuyPlot = "購買地塊 #%d  $%d  +%.1fs",
 		logAbility = "塔能力 #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "塔能力 [id:%s] %s (未追蹤)  +%.1fs",
@@ -358,6 +359,7 @@ local Lang = {
 		logSellAll = "Sell all towers  +%.1fs",
 		logLever = "Conveyor lever pulled  +%.1fs",
 		logWandBuff = "Sceptre buffed tower #%d",
+		logWandFound = "Everfrost Sceptre detected; the script will equip and automate it",
 		logBuyPlot = "Buy plot #%d  $%d  +%.1fs",
 		logAbility = "Ability #%d %s: %s  +%.1fs",
 		logAbilityUnknown = "Ability [id:%s] %s (untracked)  +%.1fs",
@@ -484,6 +486,7 @@ local BuyPlotRemote = nil -- 活動地塊：RemoteEvents.BuyPlot:FireServer(plot
 local Ext = { targetingLog = {} }
 Ext.leverLog = {} -- 輸送帶拉桿（掛在 Ext 上，避免主 chunk 暫存器超限）
 -- 永霜權杖（手持道具，不會出現在放置紀錄裡）
+Ext.wandSeen = false -- 本場身上帶過法杖
 Ext.wandBuffs = {} -- 被法杖強化過的塔（放置序號，最多 4，先進先出同伺服器）
 Ext.findFrostWand = function(inHandOnly)
 	local player = game:GetService("Players").LocalPlayer
@@ -2816,7 +2819,7 @@ local function generateScript(mode)
 	local hasDif = gameSettings.difficultyId ~= nil and gameSettings.difficultyId ~= ""
 	table.insert(fullLines, "if GTD.IsLobby() then")
 	-- 法杖不是放置出來的塔，身上帶著（或錄到強化）就一起裝備並啟用自動化
-	local useFrostWand = #Ext.wandBuffs > 0 or Ext.findFrostWand() ~= nil
+	local useFrostWand = Ext.wandSeen or #Ext.wandBuffs > 0 or Ext.findFrostWand() ~= nil
 	if useFrostWand and not table.find(usedTowers, "unit_frost_wand") then
 		table.insert(usedTowers, "unit_frost_wand")
 	end
@@ -3319,6 +3322,7 @@ resetBtn.MouseButton1Click:Connect(function()
 	Ext.targetingLog = {}
 	Ext.leverLog = {}
 	Ext.wandBuffs = {}
+	Ext.wandSeen = false
 	gameSettingLog = {}
 	gameStartAutoSkipWave = false
 	lastDetectedSpeed = 1
@@ -3832,6 +3836,17 @@ local function InitTracker()
 			Ext.WAChanged("LeverPullsLeft"):Connect(onPullsChanged)
 			onPullsChanged()
 		end
+
+		-- 法杖不會產生任何操作紀錄，只能看身上有沒有帶：整場輪詢，看過就記住（結束後工具可能被收走）
+		task.spawn(function()
+			while true do
+				if not Ext.wandSeen and Ext.findFrostWand() then
+					Ext.wandSeen = true
+					addLog(T("logWandFound"), Color3.fromRGB(150, 220, 255))
+				end
+				task.wait(1)
+			end
+		end)
 
 		-- === Namecall Handlers ===
 		local NamecallHandlers = {}
