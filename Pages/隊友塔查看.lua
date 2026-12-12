@@ -350,9 +350,15 @@ local function createInfoButton()
 			d.Color = INFO_STROKE
 		end
 	end
+	-- 原生 X 是用 Icon 圖片畫的（Title 文字被隱藏），拿掉圖片改顯示文字
+	local icon = btn:FindFirstChild("Icon")
+	if icon then
+		icon:Destroy()
+	end
 	local title = btn:FindFirstChild("Title")
 	if title then
 		title.Text = "i"
+		title.Visible = true
 	end
 	btn.Parent = infoGui
 	btn.MouseButton1Click:Connect(openDescription)
