@@ -408,7 +408,7 @@ local function getTrackerEntries()
 	pcall(function()
 		local getup = debug.getupvalues or getupvalues
 		local ups = getup(MouseTracker.StartTracking)
-		-- 1. 優先找已有項目的 table
+		-- 只認已有項目的清單：MouseTracker 還有其他空 table，場上沒塔時猜一個會快取到錯的
 		for _, v in pairs(ups) do
 			if type(v) == "table" then
 				local first = v[1]
@@ -416,18 +416,6 @@ local function getTrackerEntries()
 					trackerEntries = v
 					return
 				end
-			end
-		end
-		-- 2. 若場上尚未放塔 (#v == 0)，由反編譯結構可知 StartTracking 的第 2 個 upvalue 為常駐清單 u2
-		if type(ups[2]) == "table" then
-			trackerEntries = ups[2]
-			return
-		end
-		-- 3. 備援：找第一個 array table
-		for _, v in pairs(ups) do
-			if type(v) == "table" and next(v) == nil then
-				trackerEntries = v
-				return
 			end
 		end
 	end)
