@@ -185,8 +185,15 @@ do
 		pcall(setId, 2)
 	end
 	pcall(function()
-		local node = LocalPlayer:WaitForChild("PlayerGui", 10)
-		for _, name in ipairs({ "LogicHolder", "ClientLoader", "SharedConfig", "ItemData", "Units", "Behaviors", "base" }) do
+		local rs = game:GetService("ReplicatedStorage")
+		local loader = rs:FindFirstChild("ClientLoader")
+		if not loader then
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local lh = pg and pg:FindFirstChild("LogicHolder")
+			loader = lh and lh:FindFirstChild("ClientLoader")
+		end
+		local node = loader or rs:WaitForChild("ClientLoader", 10)
+		for _, name in ipairs({ "SharedConfig", "ItemData", "Units", "Behaviors", "base" }) do
 			node = node and node:WaitForChild(name, 10)
 		end
 		UnitBase = node and require(node)

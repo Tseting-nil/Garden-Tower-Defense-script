@@ -2649,8 +2649,14 @@ local function getUnitConfig(unitId)
 		return unitConfigCache[unitId] or nil
 	end
 	if not unitConfigsFolder then
-		local node = Players.LocalPlayer:FindFirstChild("PlayerGui")
-		for _, n in ipairs({ "LogicHolder", "ClientLoader", "SharedConfig", "ItemData", "Units", "Configs" }) do
+		local rs = game:GetService("ReplicatedStorage")
+		local node = rs:FindFirstChild("ClientLoader")
+		if not node then
+			local pg = Players.LocalPlayer and Players.LocalPlayer:FindFirstChild("PlayerGui")
+			local lh = pg and pg:FindFirstChild("LogicHolder")
+			node = lh and lh:FindFirstChild("ClientLoader")
+		end
+		for _, n in ipairs({ "SharedConfig", "ItemData", "Units", "Configs" }) do
 			node = node and node:FindFirstChild(n)
 		end
 		unitConfigsFolder = node
@@ -2851,7 +2857,7 @@ local function generateScript(mode)
 	table.insert(fullLines, "if GTD.IsInGame() then")
 	table.insert(fullLines, "\t-- initialization")
 	table.insert(fullLines, "\tGTD.DeBug(false)")
-	table.insert(fullLines, "\tGTD.SetJitter({ actionDelayMin = 0.05, actionDelayMax = 0.35, placeOffsetStuds = 0.15, pathDistJitter = 0 })")
+	table.insert(fullLines, "\tGTD.SetJitter({ actionDelayMin = 0.15, actionDelayMax = 0.72, placeOffsetStuds = 0.55, pathDistJitter = 0.45 })")
 	if ScriptSettings.AutoReplay then
 		table.insert(fullLines, "\tGTD.AutoReplay(true)")
 	end

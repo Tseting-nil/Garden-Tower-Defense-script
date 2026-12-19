@@ -90,11 +90,19 @@ local function withIdentity2(fn)
 	return ok and res or nil
 end
 
--- 依路徑從 PlayerGui 往下找 ModuleScript
+-- 依路徑從 ClientLoader 往下找 ModuleScript（優先 ReplicatedStorage.ClientLoader，退回 PlayerGui.LogicHolder.ClientLoader）
 local function findModule(path)
-	local node = LocalPlayer:WaitForChild("PlayerGui", 10)
-	for _, name in ipairs(path) do
-		node = node and node:WaitForChild(name, 10)
+	local rs = game:GetService("ReplicatedStorage")
+	local loader = rs:FindFirstChild("ClientLoader")
+	if not loader then
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		local lh = pg and pg:FindFirstChild("LogicHolder")
+		loader = lh and lh:FindFirstChild("ClientLoader")
+	end
+	local node = loader or rs:WaitForChild("ClientLoader", 10)
+	local startIdx = (path[1] == "LogicHolder" and path[2] == "ClientLoader") and 3 or 1
+	for i = startIdx, #path do
+		node = node and node:WaitForChild(path[i], 10)
 	end
 	return node
 end

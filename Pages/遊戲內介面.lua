@@ -62,7 +62,22 @@ local function GTD_WA(name)
 end
 -- 遊戲新版 ClientDataHandler 沒有 GetData()，改用 GetValueNow(欄位名)；回傳可用 data.Seeds 讀取的代理表（舊版仍走 GetData）
 local function GTD_GetClientData()
-	local cdh = require(game.Players.LocalPlayer.PlayerGui.LogicHolder.ClientLoader.Modules.ClientDataHandler)
+	local rs = game:GetService("ReplicatedStorage")
+	local loader = rs:FindFirstChild("ClientLoader")
+	if not loader then
+		local plr = game:GetService("Players").LocalPlayer
+		local pg = plr and plr:FindFirstChild("PlayerGui")
+		local lh = pg and pg:FindFirstChild("LogicHolder")
+		loader = lh and lh:FindFirstChild("ClientLoader")
+	end
+	if not loader then
+		loader = rs:WaitForChild("ClientLoader", 10)
+	end
+	local cdhMod = loader and loader:WaitForChild("Modules", 10):WaitForChild("ClientDataHandler", 10)
+	local cdh = cdhMod and require(cdhMod)
+	if not cdh then
+		return nil
+	end
 	if type(cdh.GetData) == "function" then
 		return cdh.GetData()
 	end

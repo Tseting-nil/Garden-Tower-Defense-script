@@ -116,11 +116,20 @@ local function withIdentity2(fn)
 	end
 end
 
--- 找到 SharedItemData 模組（遊戲的物品資料表）
+-- 找到 SharedItemData 模組（遊戲的物品資料表；優先 ReplicatedStorage.ClientLoader，退回 PlayerGui.LogicHolder.ClientLoader）
 local function findSharedItemData()
-	local plr = Players.LocalPlayer
-	local node = plr and plr:WaitForChild("PlayerGui", 10)
-	for _, name in ipairs({ "LogicHolder", "ClientLoader", "Modules", "SharedItemData" }) do
+	local loader = ReplicatedStorage:FindFirstChild("ClientLoader")
+	if not loader then
+		local plr = Players.LocalPlayer
+		local pg = plr and plr:FindFirstChild("PlayerGui")
+		local lh = pg and pg:FindFirstChild("LogicHolder")
+		loader = lh and lh:FindFirstChild("ClientLoader")
+	end
+	if not loader then
+		loader = ReplicatedStorage:WaitForChild("ClientLoader", 10)
+	end
+	local node = loader
+	for _, name in ipairs({ "Modules", "SharedItemData" }) do
 		node = node and node:WaitForChild(name, 10)
 	end
 	return node
