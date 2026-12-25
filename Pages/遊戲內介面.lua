@@ -166,6 +166,32 @@ local i18n = {
 		event_collect_stopped = "自動撿取已停止",
 		event_load_failed = "%s 載入失敗：%s",
 		event_run_error = "%s 執行錯誤：%s",
+		event_gift_section = "聖誕禮物尋寶（寶箱 ESP + MoveAPI）",
+		event_gift_progress = "進度：總計 %d / %d｜本場未收 %d 個",
+		event_gift_status_idle = "狀態：待機",
+		event_gift_status_moving = "狀態：前往 %s（%.0f studs）",
+		event_gift_status_wait = "狀態：已到達 %s，等待撿取...",
+		event_gift_status_done = "狀態：本場可移動禮物已收集完成",
+		event_gift_status_stopped = "狀態：已停止",
+		event_gift_auto_toggle = "自動移動收集本場禮物（MoveAPI）",
+		event_gift_esp_toggle = "顯示寶箱 ESP（位置與距離）",
+		event_gift_esp_on = "已開啟聖誕禮物寶箱 ESP",
+		event_gift_esp_off = "已關閉聖誕禮物寶箱 ESP",
+		event_gift_stop_btn = "停止移動",
+		event_gift_refresh_btn = "刷新",
+		event_gift_select_label = "本場禮物",
+		event_gift_select_ph = "選擇本場禮物...",
+		event_gift_move_btn = "移動到選中禮物（MoveAPI）",
+		event_gift_no_config = "無法讀取 GiftHunt 設定（需 1.83.0+）",
+		event_gift_no_moveapi = "區域 MoveAPI 載入失敗",
+		event_gift_no_char = "找不到角色或 HumanoidRootPart",
+		event_gift_please_select = "請先選擇一個本場禮物",
+		event_gift_no_pos = "目前場內找不到「%s」的座標",
+		event_gift_collected_ok = "已收集：%s",
+		event_gift_arrived = "已移動至：%s",
+		event_gift_timeout = "移動逾時，略過：%s",
+		event_gift_none_left = "本場目前沒有未收集的禮物",
+		event_gift_empty_list = "（本場無未收集禮物）",
 		sectionStatus  = "當前狀態",
 		envChecking    = "環境檢查中...",
 		gameState      = "遊戲當前狀態",
@@ -298,6 +324,32 @@ local i18n = {
 		event_collect_stopped = "Auto Collect stopped",
 		event_load_failed = "%s load failed: %s",
 		event_run_error = "%s run error: %s",
+		event_gift_section = "Christmas Gift Hunt (ESP + MoveAPI)",
+		event_gift_progress = "Progress: Total %d / %d | Map Todo: %d",
+		event_gift_status_idle = "Status: Idle",
+		event_gift_status_moving = "Status: Moving to %s (%.0f studs)",
+		event_gift_status_wait = "Status: Arrived at %s, collecting...",
+		event_gift_status_done = "Status: Map gifts collected",
+		event_gift_status_stopped = "Status: Stopped",
+		event_gift_auto_toggle = "Auto Move & Collect Map Gifts (MoveAPI)",
+		event_gift_esp_toggle = "Show Gift Box ESP (Position & Dist)",
+		event_gift_esp_on = "Christmas Gift ESP enabled",
+		event_gift_esp_off = "Christmas Gift ESP disabled",
+		event_gift_stop_btn = "Stop Move",
+		event_gift_refresh_btn = "Refresh",
+		event_gift_select_label = "Map Gift",
+		event_gift_select_ph = "Select a map gift...",
+		event_gift_move_btn = "Move to Selected Gift (MoveAPI)",
+		event_gift_no_config = "GiftHunt config unavailable (v1.83.0+)",
+		event_gift_no_moveapi = "Local MoveAPI failed to load",
+		event_gift_no_char = "Character / HumanoidRootPart not found",
+		event_gift_please_select = "Please select a gift first",
+		event_gift_no_pos = "Cannot find '%s' in this map",
+		event_gift_collected_ok = "Collected: %s",
+		event_gift_arrived = "Arrived at: %s",
+		event_gift_timeout = "Move timeout, skipped: %s",
+		event_gift_none_left = "No uncollected gifts detected in this map",
+		event_gift_empty_list = "(No uncollected gifts in map)",
 		sectionStatus  = "Current Status",
 		envChecking    = "Checking environment...",
 		gameState      = "Game State",
@@ -495,6 +547,658 @@ local Tab_event = Tabs[5]:ScrollingCanvas({
 	Fill = true,
 	UiPadding = UDim.new(0, 0)
 })
+
+-- ===== 活動分頁：聖誕禮物尋寶（寶箱 ESP + 區域 MoveAPI，直接移動 5 studs 其餘尋路搜索）=====
+do
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local LocalPlayer = Players.LocalPlayer
+
+	-- 區域 MoveAPI（獨立實例，僅 5 studs 內直接移動，其餘走尋路搜索，不覆寫全域 getgenv().MOVEAPI）
+	local GiftMove = nil
+	local function ensureGiftMove()
+		if GiftMove then return GiftMove end
+		local ok, api = pcall(function()
+			return loadstring(game:HttpGet("https://gist.githubusercontent.com/Tseting-nil/494a4830fa6d3466596e4e01ca25bdee/raw/%25E5%25B7%25A1%25E8%25B7%25AF%25E6%25A8%25A1%25E7%25B5%2584"))()
+		end)
+		if ok and type(api) == "table" then
+			pcall(function() api:SetJumpEnabled(false) end)
+			pcall(function() api:SetDirectMovementDistance(5) end)
+			if api.SetPathVisualization then
+				pcall(function() api:SetPathVisualization(false) end)
+			end
+			GiftMove = api
+			return GiftMove
+		end
+		return nil
+	end
+
+	local GiftState = {
+		autoRunning = false,
+		stopRequested = false,
+		espEnabled = false,
+		espEntries = {},
+		espFolder = nil,
+		selectedGiftId = nil,
+		labelToGift = {},
+		cachedCfg = nil,
+		cachedCdh = nil,
+	}
+
+	local function safeRequire(mod)
+		if not mod then return nil end
+		local prevId
+		if getthreadidentity and setthreadidentity then
+			pcall(function() prevId = getthreadidentity() end)
+			pcall(setthreadidentity, 2)
+		end
+		local ok, res = pcall(require, mod)
+		if prevId and setthreadidentity then
+			pcall(setthreadidentity, prevId)
+		end
+		return ok and res or nil
+	end
+
+	local function getGiftHuntConfig()
+		if GiftState.cachedCfg then return GiftState.cachedCfg end
+		local cl = ReplicatedStorage:FindFirstChild("ClientLoader")
+		local sc = cl and cl:FindFirstChild("SharedConfig")
+		local mod = sc and sc:FindFirstChild("GiftHunt")
+		local cfg = safeRequire(mod)
+		if type(cfg) == "table" and type(cfg.Gifts) == "table" then
+			GiftState.cachedCfg = cfg
+			return cfg
+		end
+		return nil
+	end
+
+	local function getCollectablesTable(collectionKey)
+		collectionKey = collectionKey or "gift26"
+		if not GiftState.cachedCdh then
+			local cl = ReplicatedStorage:FindFirstChild("ClientLoader")
+			local mods = cl and cl:FindFirstChild("Modules")
+			local cdhMod = mods and mods:FindFirstChild("ClientDataHandler")
+			local cdh = safeRequire(cdhMod)
+			if type(cdh) == "table" and type(cdh.GetValueNow) == "function" then
+				GiftState.cachedCdh = cdh
+			end
+		end
+		if GiftState.cachedCdh then
+			local ok, col = pcall(GiftState.cachedCdh.GetValueNow, "Collectables")
+			if ok and type(col) == "table" and type(col[collectionKey]) == "table" then
+				return col[collectionKey]
+			end
+		end
+		if getgc then
+			local found
+			pcall(function()
+				for _, t in ipairs(getgc(true)) do
+					if type(t) == "table" then
+						local g = rawget(t, collectionKey)
+						if type(g) == "table" then
+							found = g
+							return
+						end
+					end
+				end
+			end)
+			if found then return found end
+		end
+		return nil
+	end
+
+	local function isGiftCollected(giftId, collectedMap)
+		if type(collectedMap) ~= "table" then return false end
+		local v = collectedMap[giftId]
+		return type(v) == "number" and v > 0
+	end
+
+	local function getGiftLivePart(giftId)
+		local eh = workspace:FindFirstChild("EffectHolder")
+		if not eh then return nil end
+		local fallbackPart = nil
+		for _, c in ipairs(eh:GetChildren()) do
+			if c.Name == giftId then
+				if c:IsA("BasePart") then
+					return c
+				elseif c:IsA("Model") and not fallbackPart then
+					fallbackPart = c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart", true)
+				end
+			end
+		end
+		return fallbackPart
+	end
+
+	-- 列出本場關卡中已生成於 EffectHolder 且未收集的禮物（附即時座標與 Part）
+	local function getMapLiveGifts(includeCollected)
+		local cfg = getGiftHuntConfig()
+		if not cfg then return {} end
+		local col = getCollectablesTable(cfg.Collection)
+		local list = {}
+		for _, g in ipairs(cfg.Gifts) do
+			local live = getGiftLivePart(g.Id)
+			if live then
+				local got = isGiftCollected(g.Id, col)
+				if includeCollected or not got then
+					list[#list + 1] = {
+						gift = g,
+						part = live,
+						pos = live.Position,
+						collected = got,
+					}
+				end
+			end
+		end
+		return list
+	end
+
+	local function stopGiftMove(reason)
+		if GiftMove and GiftMove.CancelNavigation then
+			pcall(function()
+				GiftMove:CancelNavigation(reason or "gift_stop")
+			end)
+		end
+		local char = LocalPlayer and LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hrp then
+			pcall(function() hum:MoveTo(hrp.Position) end)
+		end
+	end
+
+	-- === 寶箱 ESP（BillboardGui + Terrain Attachment + 3D BoxHandleAdornment）=== --
+	local function getEspRoot()
+		if GiftState.espFolder and GiftState.espFolder.Parent then
+			return GiftState.espFolder
+		end
+		local parent = nil
+		if gethui then
+			local ok, h = pcall(gethui)
+			if ok and typeof(h) == "Instance" then parent = h end
+		end
+		if not parent then
+			local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+			if ok and cg then parent = cg end
+		end
+		if not parent and LocalPlayer then
+			parent = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		end
+		if not parent then return nil end
+		local old = parent:FindFirstChild("GTD_InGame_GiftESP")
+		if old then pcall(old.Destroy, old) end
+		local folder = Instance.new("Folder")
+		folder.Name = "GTD_InGame_GiftESP"
+		folder.Parent = parent
+		GiftState.espFolder = folder
+		return folder
+	end
+
+	local function destroyEspEntry(entry)
+		if not entry then return end
+		if entry.billboard then pcall(entry.billboard.Destroy, entry.billboard) end
+		if entry.box then pcall(entry.box.Destroy, entry.box) end
+		if entry.attachment then pcall(entry.attachment.Destroy, entry.attachment) end
+	end
+
+	local function clearGiftEsp()
+		for id, entry in pairs(GiftState.espEntries) do
+			destroyEspEntry(entry)
+			GiftState.espEntries[id] = nil
+		end
+		if GiftState.espFolder then
+			pcall(GiftState.espFolder.Destroy, GiftState.espFolder)
+			GiftState.espFolder = nil
+		end
+	end
+
+	local function createEspEntry(gift, livePart, rootFolder)
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if not terrain then return nil end
+
+		local att = Instance.new("Attachment")
+		att.Name = "GTD_InGameGiftESP_" .. tostring(gift.Id)
+		att.WorldPosition = livePart.Position
+		att.Parent = terrain
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "ESP_" .. tostring(gift.Id)
+		bb.Adornee = att
+		bb.AlwaysOnTop = true
+		bb.Size = UDim2.fromOffset(180, 44)
+		bb.StudsOffset = Vector3.new(0, 2.5, 0)
+		bb.MaxDistance = 5000
+		bb.Parent = rootFolder
+
+		local textLbl = Instance.new("TextLabel")
+		textLbl.Name = "Label"
+		textLbl.BackgroundTransparency = 1
+		textLbl.Size = UDim2.new(1, 0, 0, 22)
+		textLbl.Font = Enum.Font.GothamBold
+		textLbl.TextSize = 13
+		textLbl.TextColor3 = Color3.fromRGB(255, 220, 80)
+		textLbl.TextStrokeTransparency = 0.25
+		textLbl.TextStrokeColor3 = Color3.fromRGB(20, 20, 20)
+		textLbl.Text = tostring(gift.Title or gift.Id)
+		textLbl.Parent = bb
+
+		local marker = Instance.new("Frame")
+		marker.Name = "Marker"
+		marker.AnchorPoint = Vector2.new(0.5, 0)
+		marker.Position = UDim2.new(0.5, 0, 0, 24)
+		marker.Size = UDim2.fromOffset(12, 12)
+		marker.BackgroundColor3 = Color3.fromRGB(255, 205, 55)
+		marker.BackgroundTransparency = 0.25
+		marker.BorderSizePixel = 0
+		marker.Parent = bb
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(255, 255, 255)
+		stroke.Thickness = 1.5
+		stroke.Parent = marker
+
+		local box = Instance.new("BoxHandleAdornment")
+		box.Name = "Box_" .. tostring(gift.Id)
+		box.Adornee = livePart
+		box.AlwaysOnTop = true
+		box.ZIndex = 5
+		box.Size = livePart.Size
+		box.Color3 = Color3.fromRGB(255, 205, 55)
+		box.Transparency = 0.55
+		box.Parent = rootFolder
+
+		return {
+			gift = gift,
+			attachment = att,
+			billboard = bb,
+			label = textLbl,
+			box = box,
+		}
+	end
+
+	local function syncGiftEsp()
+		if not GiftState.espEnabled then return end
+		local rootFolder = getEspRoot()
+		if not rootFolder then return end
+
+		local char = LocalPlayer and LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local playerPos = hrp and hrp.Position or nil
+
+		local activeIds = {}
+		for _, item in ipairs(getMapLiveGifts(false)) do
+			local g = item.gift
+			local livePart = item.part
+			activeIds[g.Id] = true
+			local entry = GiftState.espEntries[g.Id]
+			if not entry or not entry.billboard or not entry.billboard.Parent then
+				destroyEspEntry(entry)
+				entry = createEspEntry(g, livePart, rootFolder)
+				GiftState.espEntries[g.Id] = entry
+			end
+			if entry then
+				if entry.attachment and entry.attachment.Parent then
+					entry.attachment.WorldPosition = livePart.Position
+				end
+				if entry.box and entry.box.Parent then
+					entry.box.Adornee = livePart
+					entry.box.Size = livePart.Size
+				end
+				if entry.label then
+					local distTxt = playerPos and string.format(" [%.0fm]", (livePart.Position - playerPos).Magnitude) or ""
+					entry.label.Text = string.format("%s%s", tostring(g.Title or g.Id), distTxt)
+				end
+			end
+		end
+
+		for id, entry in pairs(GiftState.espEntries) do
+			if not activeIds[id] then
+				destroyEspEntry(entry)
+				GiftState.espEntries[id] = nil
+			end
+		end
+	end
+
+	-- === 活動分頁 UI === --
+	Tab_event:Separator({ Text = L.event_gift_section })
+	local giftProgressLabel = Tab_event:Label({
+		TextSize = fontSize,
+		Text = string.format(L.event_gift_progress, 0, 53, 0),
+	})
+	local giftStatusLabel = Tab_event:Label({
+		TextSize = fontSize,
+		Text = L.event_gift_status_idle,
+	})
+
+	local function refreshGiftProgress()
+		local cfg = getGiftHuntConfig()
+		if not cfg then
+			giftProgressLabel.Text = L.event_gift_no_config
+			return
+		end
+		local col = getCollectablesTable(cfg.Collection)
+		local total, totalGot = #cfg.Gifts, 0
+		for _, g in ipairs(cfg.Gifts) do
+			if isGiftCollected(g.Id, col) then
+				totalGot = totalGot + 1
+			end
+		end
+		local mapTodo = #getMapLiveGifts(false)
+		giftProgressLabel.Text = string.format(L.event_gift_progress, totalGot, total, mapTodo)
+	end
+
+	local function navigateToGift(gift, timeoutSec)
+		local move = ensureGiftMove()
+		if not (move and move.NavigateToPosition) then
+			Msg:Warning(L.event_gift_no_moveapi)
+			return false, "no_moveapi"
+		end
+		local char = LocalPlayer and LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not (hrp and hum) then
+			Msg:Warning(L.event_gift_no_char)
+			return false, "no_char"
+		end
+
+		local livePart = getGiftLivePart(gift.Id)
+		if not livePart then
+			return false, "no_pos"
+		end
+
+		local cfg = getGiftHuntConfig()
+		local collectionKey = cfg and cfg.Collection or "gift26"
+		local pos = livePart.Position
+		local deadline = os.clock() + (timeoutSec or 25)
+		local lastPos = hrp.Position
+		local lastProgressTime = os.clock()
+		local lastNavTarget = pos
+		local jumpWasEnabled = false
+
+		local function cleanup(reason)
+			stopGiftMove(reason)
+			if jumpWasEnabled then
+				jumpWasEnabled = false
+				pcall(function() move:SetJumpEnabled(false) end)
+			end
+		end
+
+		pcall(function() move:NavigateToPosition(pos) end)
+
+		local arrivedAt = nil
+		local waitAfterArrive = gift.Falls and 3.0 or 2.2
+
+		while os.clock() < deadline do
+			if GiftState.stopRequested or getgenv().GTD_UI_InstanceId ~= myInstanceId then
+				cleanup("user_stop")
+				return false, "stopped"
+			end
+
+			local curChar = LocalPlayer and LocalPlayer.Character
+			local curHrp = curChar and curChar:FindFirstChild("HumanoidRootPart")
+			if not curHrp then
+				cleanup("no_char")
+				return false, "no_char"
+			end
+
+			local col = getCollectablesTable(collectionKey)
+			if isGiftCollected(gift.Id, col) then
+				cleanup("collected")
+				refreshGiftProgress()
+				return true, "collected"
+			end
+
+			-- 動態更新目標位置（支援火車 train、上方傳送帶 overhead_conveyor 等移動禮物）
+			local curLive = getGiftLivePart(gift.Id)
+			if curLive then
+				pos = curLive.Position
+				if (pos - lastNavTarget).Magnitude > 6 then
+					lastNavTarget = pos
+					pcall(function() move:NavigateToPosition(pos) end)
+				end
+			end
+
+			local delta = curHrp.Position - pos
+			local horizDist = Vector3.new(delta.X, 0, delta.Z).Magnitude
+			local totalDist = delta.Magnitude
+
+			if horizDist <= 4.5 and math.abs(delta.Y) <= 8 then
+				if not arrivedAt then
+					arrivedAt = os.clock()
+					giftStatusLabel.Text = string.format(L.event_gift_status_wait, gift.Title or gift.Id)
+				end
+				if os.clock() - arrivedAt >= waitAfterArrive then
+					cleanup("arrived")
+					refreshGiftProgress()
+					local colAfter = getCollectablesTable(collectionKey)
+					if isGiftCollected(gift.Id, colAfter) then
+						return true, "collected"
+					end
+					return true, "arrived"
+				end
+			else
+				arrivedAt = nil
+				giftStatusLabel.Text = string.format(L.event_gift_status_moving, gift.Title or gift.Id, totalDist)
+
+				if (curHrp.Position - lastPos).Magnitude > 1.5 then
+					lastPos = curHrp.Position
+					lastProgressTime = os.clock()
+				elseif os.clock() - lastProgressTime > 2.5 then
+					if not jumpWasEnabled then
+						jumpWasEnabled = true
+						pcall(function() move:SetJumpEnabled(true) end)
+					end
+					lastProgressTime = os.clock()
+					lastNavTarget = pos
+					pcall(function() move:NavigateToPosition(pos) end)
+				end
+			end
+
+			task.wait(0.2)
+		end
+
+		cleanup("timeout")
+		return false, "timeout"
+	end
+
+	-- 寶箱 ESP 開關
+	Tab_event:Checkbox({
+		Value = false,
+		Label = L.event_gift_esp_toggle,
+		Callback = function(self, on)
+			if not on then
+				GiftState.espEnabled = false
+				clearGiftEsp()
+				Msg:Info(L.event_gift_esp_off)
+				return
+			end
+			if not getGiftHuntConfig() then
+				Msg:Warning(L.event_gift_no_config)
+				pcall(self.SetValue, self, false)
+				return
+			end
+			GiftState.espEnabled = true
+			pcall(syncGiftEsp)
+			Msg:Success(L.event_gift_esp_on)
+			task.spawn(function()
+				while GiftState.espEnabled and getgenv().GTD_UI_InstanceId == myInstanceId do
+					pcall(syncGiftEsp)
+					task.wait(0.25)
+				end
+				clearGiftEsp()
+			end)
+		end,
+	})
+
+	-- 自動移動收集本場禮物開關
+	local autoGiftBox
+	autoGiftBox = Tab_event:Checkbox({
+		Value = false,
+		Label = L.event_gift_auto_toggle,
+		Callback = function(self, on)
+			if not on then
+				GiftState.autoRunning = false
+				GiftState.stopRequested = true
+				stopGiftMove("auto_toggle_off")
+				giftStatusLabel.Text = L.event_gift_status_stopped
+				return
+			end
+			if not getGiftHuntConfig() then
+				Msg:Warning(L.event_gift_no_config)
+				pcall(self.SetValue, self, false)
+				return
+			end
+			GiftState.autoRunning = true
+			GiftState.stopRequested = false
+			task.spawn(function()
+				local movedAny = false
+				while GiftState.autoRunning and not GiftState.stopRequested and getgenv().GTD_UI_InstanceId == myInstanceId do
+					local char = LocalPlayer and LocalPlayer.Character
+					local hrp = char and char:FindFirstChild("HumanoidRootPart")
+					local originPos = hrp and hrp.Position or Vector3.zero
+
+					local bestItem, bestDist = nil, math.huge
+					for _, item in ipairs(getMapLiveGifts(false)) do
+						local d = (item.pos - originPos).Magnitude
+						if d < bestDist then
+							bestDist = d
+							bestItem = item
+						end
+					end
+
+					if not bestItem then
+						if not movedAny then
+							Msg:Success(L.event_gift_none_left)
+						end
+						giftStatusLabel.Text = L.event_gift_status_done
+						break
+					end
+
+					movedAny = true
+					local okMove, reason = navigateToGift(bestItem.gift, 28)
+					if reason == "stopped" or not GiftState.autoRunning then
+						giftStatusLabel.Text = L.event_gift_status_stopped
+						break
+					elseif reason == "collected" then
+						Msg:Success(string.format(L.event_gift_collected_ok, bestItem.gift.Title or bestItem.gift.Id))
+					elseif reason == "timeout" then
+						Msg:Warning(string.format(L.event_gift_timeout, bestItem.gift.Title or bestItem.gift.Id))
+						break
+					elseif not okMove then
+						break
+					end
+					task.wait(0.35)
+				end
+
+				GiftState.autoRunning = false
+				pcall(autoGiftBox.SetValue, autoGiftBox, false)
+				refreshGiftProgress()
+			end)
+		end,
+	})
+
+	local giftCtrlRow = Tab_event:Row()
+	giftCtrlRow:Button({
+		Text = L.event_gift_stop_btn,
+		BackgroundColor3 = Color3.fromRGB(200, 55, 55),
+		Callback = function()
+			GiftState.autoRunning = false
+			GiftState.stopRequested = true
+			pcall(autoGiftBox.SetValue, autoGiftBox, false)
+			stopGiftMove("user_stop")
+			giftStatusLabel.Text = L.event_gift_status_stopped
+		end,
+	})
+	giftCtrlRow:Button({
+		Text = L.event_gift_refresh_btn,
+		Callback = function()
+			refreshGiftProgress()
+		end,
+	})
+
+	Tab_event:Combo({
+		Label = L.event_gift_select_label,
+		Placeholder = L.event_gift_select_ph,
+		GetItems = function()
+			local items = {}
+			GiftState.labelToGift = {}
+			local liveList = getMapLiveGifts(false)
+			for _, entry in ipairs(liveList) do
+				local g = entry.gift
+				local label = string.format("%s (%s)", tostring(g.Title or g.Id), tostring(g.Id))
+				items[#items + 1] = label
+				GiftState.labelToGift[label] = g
+			end
+			if #items == 0 then
+				items[1] = L.event_gift_empty_list
+			end
+			return items
+		end,
+		Callback = function(_, label)
+			local g = GiftState.labelToGift and GiftState.labelToGift[label]
+			GiftState.selectedGiftId = g and g.Id or nil
+		end,
+	})
+
+	Tab_event:Button({
+		Text = L.event_gift_move_btn,
+		Callback = function()
+			local cfg = getGiftHuntConfig()
+			if not cfg then
+				Msg:Warning(L.event_gift_no_config)
+				return
+			end
+			if not GiftState.selectedGiftId then
+				Msg:Warning(L.event_gift_please_select)
+				return
+			end
+			local targetGift
+			for _, g in ipairs(cfg.Gifts) do
+				if g.Id == GiftState.selectedGiftId then
+					targetGift = g
+					break
+				end
+			end
+			if not targetGift then
+				Msg:Warning(L.event_gift_please_select)
+				return
+			end
+			if not getGiftLivePart(targetGift.Id) then
+				Msg:Warning(string.format(L.event_gift_no_pos, targetGift.Title or targetGift.Id))
+				return
+			end
+
+			GiftState.autoRunning = false
+			pcall(autoGiftBox.SetValue, autoGiftBox, false)
+			GiftState.stopRequested = false
+			task.spawn(function()
+				local okMove, reason = navigateToGift(targetGift, 28)
+				if reason == "collected" then
+					Msg:Success(string.format(L.event_gift_collected_ok, targetGift.Title or targetGift.Id))
+					giftStatusLabel.Text = L.event_gift_status_idle
+				elseif reason == "arrived" then
+					Msg:Success(string.format(L.event_gift_arrived, targetGift.Title or targetGift.Id))
+					giftStatusLabel.Text = L.event_gift_status_idle
+				elseif reason == "stopped" then
+					giftStatusLabel.Text = L.event_gift_status_stopped
+				elseif reason == "timeout" then
+					Msg:Warning(string.format(L.event_gift_timeout, targetGift.Title or targetGift.Id))
+					giftStatusLabel.Text = L.event_gift_status_idle
+				elseif not okMove then
+					giftStatusLabel.Text = L.event_gift_status_idle
+				end
+				refreshGiftProgress()
+			end)
+		end,
+	})
+
+	task.spawn(function()
+		while getgenv().GTD_UI_InstanceId == myInstanceId do
+			pcall(refreshGiftProgress)
+			task.wait(2)
+		end
+		clearGiftEsp()
+	end)
+end
 
 -- ===== 日誌分頁：腳本所有 print / warn 的輸出出口（不寫入 Roblox console，避免被遊戲偵測特殊字元後踢出）=====
 do
